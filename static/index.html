@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex Ollama lane</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #12140f;
+      --panel: #1c2018;
+      --ink: #e7e2d4;
+      --muted: #a39b88;
+      --local: #d6a23a;
+      --codex: #7ea18a;
+      --line: #34382c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.45 "Iowan Old Style", Palatino, Georgia, serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    header, main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+    header { padding-bottom: 0; }
+    h1 { font-weight: 500; font-size: 32px; margin: 0 0 8px; }
+    p { margin: 0 0 12px; }
+    .muted { color: var(--muted); }
+    .bar {
+      display: flex;
+      height: 28px;
+      border-radius: 6px;
+      overflow: hidden;
+      margin: 16px 0;
+      border: 1px solid var(--line);
+    }
+    .bar span { display: flex; align-items: center; justify-content: center; font: 13px/1 sans-serif; }
+    .local { background: var(--local); color: #1a1406; width: 80%; }
+    .codex { background: var(--codex); color: #101612; width: 20%; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    h2 { font-size: 18px; font-weight: 500; margin: 0 0 10px; }
+    ul { margin: 0; padding-left: 18px; }
+    li { margin: 0 0 8px; }
+    button {
+      font: 15px/1 sans-serif;
+      background: var(--local);
+      color: #1a1406;
+      border: 0;
+      border-radius: 6px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button[disabled] { opacity: 0.5; cursor: wait; }
+    pre {
+      white-space: pre-wrap;
+      font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0e100c;
+      padding: 12px;
+      border-radius: 8px;
+      max-height: 360px;
+      overflow: auto;
+    }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Codex Ollama lane</h1>
+    <p class="muted" id="status">Loading the context dump.</p>
+    <div class="bar" aria-label="Bandwidth split">
+      <span class="local">80% local audits</span>
+      <span class="codex">20% Codex</span>
+    </div>
+    <button id="run" type="button">Run one local audit</button>
+  </header>
+  <main>
+    <div class="grid">
+      <section>
+        <h2>Live Codex chats</h2>
+        <ul id="chats"></ul>
+      </section>
+      <section>
+        <h2>Split</h2>
+        <p id="counts" class="muted"></p>
+        <ul id="reserved"></ul>
+      </section>
+    </div>
+    <section>
+      <h2>Latest local audit</h2>
+      <pre id="audit">No audit yet.</pre>
+    </section>
+  </main>
+  <script>
+    const statusEl = document.querySelector("#status");
+    const chatsEl = document.querySelector("#chats");
+    const countsEl = document.querySelector("#counts");
+    const reservedEl = document.querySelector("#reserved");
+    const auditEl = document.querySelector("#audit");
+    const runBtn = document.querySelector("#run");
+
+    function li(text) {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }
+
+    function render(state) {
+      const dump = state.dump || {};
+      const sessions = dump.sessions || [];
+      const tasks = dump.tasks || [];
+      const local = tasks.filter((task) => task.owner === "local");
+      const codex = tasks.filter((task) => task.owner === "codex");
+      statusEl.textContent = state.phase + (state.detail ? " — " + state.detail : "");
+      chatsEl.replaceChildren();
+      sessions.forEach((session) => {
+        const last = (session.user_turns || []).slice(-1)[0] || "(no user turn)";
+        chatsEl.appendChild(li((session.nickname || session.id) + " — " + last.slice(0, 180)));
+      });
+      if (!sessions.length) chatsEl.appendChild(li("No Codex chats harvested."));
+      const localSeconds = Number(state.local_seconds || 0);
+      const yieldSeconds = Number(state.yield_seconds || 0);
+      const cycle = localSeconds + yieldSeconds;
+      const share = cycle ? Math.round((localSeconds / cycle) * 100) : 80;
+      countsEl.textContent = local.length + " local audit rows, " + codex.length + " Codex rows. Model: " + (dump.model || "llama3.3:70b-32k") + ". Last cycle " + share + "% local (" + localSeconds + "s work, " + yieldSeconds + "s left for Codex).";
+      reservedEl.replaceChildren();
+      codex.slice(0, 12).forEach((task) => {
+        reservedEl.appendChild(li(task.id + " · " + task.status + " · " + task.title));
+      });
+      auditEl.textContent = state.audit_text || "No audit yet.";
+      runBtn.disabled = state.phase === "running" || state.phase === "yielding";
+    }
+
+    async function refresh() {
+      const response = await fetch("/api/state");
+      render(await response.json());
+    }
+
+    runBtn.addEventListener("click", async () => {
+      runBtn.disabled = true;
+      await fetch("/api/run", { method: "POST" });
+      await refresh();
+    });
+
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>
